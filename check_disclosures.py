@@ -8,7 +8,8 @@ from dart_client import call
 DAYS = 7  # 최근 며칠 치를 볼지
 LINK = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={}"
 STATE_PATH = "state/last_seen.json"
-MAX_LEN = 200  # 알림 문안 최대 글자 수
+MAX_LEN = 200  # 알림 문안 최대 글자 수 (카톡 도구 한도)
+TITLE_MAX = 18  # 제목 최대 글자 수 (카톡에서 줄바꿈 안 나게)
 # 알림에서 뺄 공시 유형 (건수가 많고 중요도가 낮음)
 EXCLUDE = ["임원ㆍ주요주주특정증권등소유상황보고서"]
 
@@ -37,25 +38,34 @@ def fetch(corp_code):
     return data["list"]
 
 
+def short(title):
+    """카톡 말풍선 한 줄(한글 약 20자)에 들어가도록 제목을 줄인다."""
+    return title if len(title) <= TITLE_MAX else title[:TITLE_MAX - 1] + "…"
+
+
 def make_message(rows):
-    """신규 공시를 '기업명 / 제목 / 링크' 줄로 묶어 MAX_LEN자 이내 문안을 만든다.
-    다 못 넣은 건은 '외 N건'으로 줄인다. 알릴 것이 없으면 None."""
+    """신규 공시를 기업별로 묶어 MAX_LEN자 이내 문안을 만든다.
+    형식: '[기업명]' 줄 아래에 '· 짧은 제목' 줄과 링크 줄. 못 넣은 건은 '외 N건'.
+    알릴 것이 없으면 None."""
     items = [r for r in rows if not any(x in r[2] for x in EXCLUDE)]
     if not items:
         return None
-    lines = []
+    items.sort(key=lambda r: (r[1], r[0]), reverse=True)  # 기업별로 모으고, 그 안에서 최신순
+    lines, count, prev = [], 0, None
     for i, (_, name, title, link) in enumerate(items):
+        add = ([f"[{name}]"] if name != prev else []) + [f"· {short(title)}", link]
         rest = len(items) - i - 1
         tail = f"\n외 {rest}건" if rest else ""
-        line = f"{name} / {title} / {link}"
-        if len("\n".join(lines + [line]) + tail) > MAX_LEN:
+        if len("\n".join(lines + add) + tail) > MAX_LEN:
             break
-        lines.append(line)
-    if not lines:  # 첫 건조차 안 들어가면 제목만이라도
-        lines = [f"{items[0][1]} / {items[0][2]}"[:MAX_LEN - 10]]
-    rest = len(items) - len(lines)
-    msg = "\n".join(lines) + (f"\n외 {rest}건" if rest else "")
-    return msg
+        lines += add
+        count += 1
+        prev = name
+    if not count:  # 링크까지 넣으면 넘칠 때는 제목만
+        lines = [f"[{items[0][1]}]", f"· {short(items[0][2])}"]
+        count = 1
+    rest = len(items) - count
+    return "\n".join(lines) + (f"\n외 {rest}건" if rest else "")
 
 
 if __name__ == "__main__":
