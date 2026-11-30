@@ -51,7 +51,11 @@ def search(name):
     corps = load()
     exact = [c for c in corps if c["corp_name"] == name]
     partial = [c for c in corps if name in c["corp_name"] and c not in exact]
-    return exact + partial
+    results = exact + partial
+    # DART 등록명은 'SK' 대신 '에스케이'로 적힌 경우가 있다 (예: 에스케이에코플랜트)
+    if not results and "SK" in name:
+        return search(name.replace("SK", "에스케이"))
+    return results
 
 
 if __name__ == "__main__":
