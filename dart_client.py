@@ -25,6 +25,9 @@ def call(endpoint, **params):
         # raise_for_status()는 오류 메시지에 URL(키 포함)을 담으므로 쓰지 않는다
         raise RuntimeError(f"HTTP 오류 {resp.status_code} ({endpoint})")
     data = resp.json()
+    if data.get("status") == "013":
+        # 013 = 조회된 데이터 없음 (오류가 아니므로 빈 목록으로 돌려준다)
+        return {"list": []}
     if data.get("status") != "000":
         raise RuntimeError(f"DART 오류 {data.get('status')}: {data.get('message')}")
     return data
