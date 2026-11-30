@@ -43,29 +43,23 @@ def short(title):
     return title if len(title) <= TITLE_MAX else title[:TITLE_MAX - 1] + "…"
 
 
-def make_message(rows):
-    """신규 공시를 기업별로 묶어 MAX_LEN자 이내 문안을 만든다.
-    형식: '[기업명]' 줄 아래에 '· 짧은 제목' 줄과 링크 줄. 못 넣은 건은 '외 N건'.
-    알릴 것이 없으면 None."""
+def make_messages(rows):
+    """신규 공시를 카톡 여러 통으로 나눈다 (한 통당 MAX_LEN자 이내, 빠지는 건 없음).
+    형식: '[기업명]' 줄 아래에 '· 짧은 제목' 줄과 링크 줄. 알릴 것이 없으면 빈 리스트."""
     items = [r for r in rows if not any(x in r[2] for x in EXCLUDE)]
-    if not items:
-        return None
     items.sort(key=lambda r: (r[1], r[0]), reverse=True)  # 기업별로 모으고, 그 안에서 최신순
-    lines, count, prev = [], 0, None
-    for i, (_, name, title, link) in enumerate(items):
+    msgs, lines, prev = [], [], None
+    for _, name, title, link in items:
         add = ([f"[{name}]"] if name != prev else []) + [f"· {short(title)}", link]
-        rest = len(items) - i - 1
-        tail = f"\n외 {rest}건" if rest else ""
-        if len("\n".join(lines + add) + tail) > MAX_LEN:
-            break
+        if lines and len("\n".join(lines + add)) > MAX_LEN:  # 넘치면 새 통으로
+            msgs.append("\n".join(lines))
+            lines = []
+            add = [f"[{name}]", f"· {short(title)}", link]  # 새 통에는 기업명을 다시 쓴다
         lines += add
-        count += 1
         prev = name
-    if not count:  # 링크까지 넣으면 넘칠 때는 제목만
-        lines = [f"[{items[0][1]}]", f"· {short(items[0][2])}"]
-        count = 1
-    rest = len(items) - count
-    return "\n".join(lines) + (f"\n외 {rest}건" if rest else "")
+    if lines:
+        msgs.append("\n".join(lines))
+    return msgs
 
 
 if __name__ == "__main__":
@@ -92,8 +86,10 @@ if __name__ == "__main__":
     for r in rows:
         print("| " + " | ".join(r) + " |")
 
-    msg = make_message(rows)
+    msgs = make_messages(rows)
     print("\n[알림 문안]")
-    print(msg if msg else "(알릴 신규 공시 없음)")
-    if msg:
-        print(f"({len(msg)}자)")
+    if not msgs:
+        print("(알릴 신규 공시 없음)")
+    for i, m in enumerate(msgs, 1):
+        print(f"--- {i}/{len(msgs)}통 ({len(m)}자)")
+        print(m)
