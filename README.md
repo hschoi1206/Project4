@@ -7,7 +7,7 @@
 
 | 순서 | 담당 | 시각 (평일) | 하는 일 |
 |---|---|---|---|
-| ① | GitHub Actions (`.github/workflows/daily.yml`) | 07:47 | `check_disclosures.py` 실행 → `state/last_seen.json`, `docs/index.html`, `state/message.txt` 갱신 → main 푸시 |
+| ① | GitHub Actions (`.github/workflows/daily.yml`) | 07:07 / 07:37 / 08:07 (예약 실행이 빠지는 경우 대비 3회) | `check_disclosures.py` 실행 → `state/last_seen.json`, `docs/index.html`, `state/message.txt` 갱신 → main 푸시 |
 | ② | Claude 예약 작업 (매번 새 세션) | 08:40 | `state/message.txt`를 읽어 첫 줄이 오늘 날짜이고 문안이 있으면 PlayMCP 카톡 "나에게 보내기"로 1통 발송 |
 
 - DART API 키: GitHub 리포 Secrets의 `DART_API_KEY` (Actions용), Claude 환경변수 `DART_API_KEY` (직접 시험용)
