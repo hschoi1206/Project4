@@ -21,6 +21,9 @@ MAX_LEN = 200  # 카톡 문안 최대 글자 수 (카톡 도구 한도)
 TITLE_MAX = 18  # 축약 제목 최대 글자 수 (카톡에서 줄바꿈 안 나게)
 # 알림·페이지에서 뺄 공시 유형 (건수가 많고 중요도가 낮음)
 EXCLUDE = ["임원ㆍ주요주주특정증권등소유상황보고서"]
+# 카톡으로 알릴 '주요 공시' 유형 (제목에 이 말이 들어가면 주요). 나머지는 페이지에만 표시
+MAJOR = ["주요사항보고서", "사업보고서", "반기보고서", "분기보고서",
+         "최대주주등의주식보유변동", "채무보증결정", "채무인수결정"]
 # 제목 축약 규칙: (찾을 패턴, 바꿀 말). 위에서부터 순서대로 적용한다.
 ABBR = [
     (r"^주요사항보고서\((.+)\)$", r"\1"),
@@ -66,16 +69,17 @@ def abbr(title):
 
 
 def make_summary(rows, today):
-    """신규 공시를 카톡 1통(MAX_LEN자 이내) 요약으로 만든다. 상세는 웹페이지 링크로.
-    신규가 없으면 None."""
-    new = [r for r in rows if r["new"]]
+    """신규 '주요' 공시를 카톡 1통(MAX_LEN자 이내) 요약으로 만든다. 상세는 웹페이지 링크로.
+    신규 주요 공시가 없으면 None (기타 공시만 있는 날은 카톡을 보내지 않는다)."""
+    new = [r for r in rows if r["new"] and r["major"]]
     if not new:
         return None
     tail = f"▶ {PAGE_URL}"
     lines = [f"[공시 알림 {today.month}/{today.day}]"]
     for name in dict.fromkeys(r["name"] for r in new):  # 기업 순서 유지
         mine = [r for r in new if r["name"] == name]
-        lines.append(f"{name} 신규 {len(mine)}건")
+        etc = sum(1 for r in rows if r["new"] and not r["major"] and r["name"] == name)
+        lines.append(f"{name} 주요 {len(mine)}건" + (f" · 기타 {etc}건" if etc else ""))
         for i, r in enumerate(mine):
             more = f"· 외 {len(mine) - i}건"
             if len("\n".join(lines + [f"· {r['short']}", more, tail])) > MAX_LEN:
@@ -89,10 +93,11 @@ def make_page(rows, updated):
     """최근 DAYS일 공시를 카드 목록 HTML로 만든다. 신규 공시엔 NEW 표시."""
     cards = []
     for r in rows:
-        badge = '<span class="new">NEW</span>' if r["new"] else ""
+        badge = ('<span class="major">주요</span>' if r["major"] else "") + \
+                ('<span class="new">NEW</span>' if r["new"] else "")
         d = r["date"]
         cards.append(f"""
-    <a class="card" href="{r['link']}">
+    <a class="card{' major-card' if r['major'] else ''}" href="{r['link']}">
       <div class="meta">{d[:4]}.{d[4:6]}.{d[6:]} · {html.escape(r['name'])} {badge}</div>
       <div class="title">{html.escape(r['short'])}</div>
       <div class="full">{html.escape(r['title'])}</div>
@@ -117,6 +122,9 @@ def make_page(rows, updated):
   .full {{ font-size: 13px; color: #6e6e73; }}
   .new {{ background: #ff3b30; color: #fff; border-radius: 4px; padding: 1px 5px;
           font-size: 11px; font-weight: 700; margin-left: 4px; }}
+  .major {{ background: #0a84ff; color: #fff; border-radius: 4px; padding: 1px 5px;
+            font-size: 11px; font-weight: 700; margin-left: 4px; }}
+  .major-card {{ border-left: 4px solid #0a84ff; }}
   .empty {{ color: #6e6e73; }}
   @media (prefers-color-scheme: dark) {{
     body {{ background: #000; color: #f5f5f7; }}
@@ -126,7 +134,8 @@ def make_page(rows, updated):
 </head>
 <body>
   <h1>공시 알림</h1>
-  <div class="sub">최근 {DAYS}일 · 갱신 {updated} · 카드를 누르면 DART 원문</div>{body}
+  <div class="sub">최근 {DAYS}일 · 갱신 {updated} · 카드를 누르면 DART 원문<br>
+  <span class="major">주요</span> 표시만 카톡으로 알립니다</div>{body}
 </body>
 </html>
 """
@@ -149,7 +158,8 @@ if __name__ == "__main__":
                 continue
             rows.append({"date": d["rcept_dt"], "name": corp["name"], "title": title,
                          "short": abbr(title), "link": LINK.format(d["rcept_no"]),
-                         "new": d["rcept_no"] not in old})
+                         "new": d["rcept_no"] not in old,
+                         "major": any(x in title for x in MAJOR)})
         # 조회 기간 안의 접수번호만 남긴다 (기간 밖은 다시 조회되지 않으므로 기억할 필요 없음)
         seen[code] = sorted(d["rcept_no"] for d in fetched)
     if not test:
@@ -163,7 +173,7 @@ if __name__ == "__main__":
 
     print(f"최근 {DAYS}일 공시 {len(rows)}건 (신규 {sum(r['new'] for r in rows)}건) → {PAGE_PATH}")
     for r in rows:
-        print(f"{'NEW ' if r['new'] else '    '}{r['date']} {r['name']} | {r['short']} | {r['title']}")
+        print(f"{'NEW ' if r['new'] else '    '}{'주요 ' if r['major'] else '    '}{r['date']} {r['name']} | {r['short']} | {r['title']}")
 
     msg = make_summary(rows, now.date())
     print("\n[카톡 문안]")
