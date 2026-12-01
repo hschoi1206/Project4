@@ -1,17 +1,34 @@
-"""관심기업(watchlist.json)의 최근 공시를 조회해 표로 출력한다."""
+"""관심기업(watchlist.json)의 최근 공시를 조회해
+1) 웹페이지(docs/index.html)를 만들고 2) 카톡용 짧은 요약(링크 1개)을 출력한다.
+사용법: python check_disclosures.py            (실사용: 본 공시를 last_seen.json에 기록)
+        python check_disclosures.py --no-save  (시험: 기록을 무시하고 전부 신규로 취급, 저장 안 함)"""
+import html
 import json
 import os
-from datetime import date, timedelta
+import re
+import sys
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from dart_client import call
 
 DAYS = 7  # 최근 며칠 치를 볼지
 LINK = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={}"
+PAGE_URL = "https://hschoi1206.github.io/Project4/"  # GitHub Pages 주소 (main 브랜치 /docs)
+PAGE_PATH = "docs/index.html"
 STATE_PATH = "state/last_seen.json"
-MAX_LEN = 200  # 알림 문안 최대 글자 수 (카톡 도구 한도)
-TITLE_MAX = 18  # 제목 최대 글자 수 (카톡에서 줄바꿈 안 나게)
-# 알림에서 뺄 공시 유형 (건수가 많고 중요도가 낮음)
+MAX_LEN = 200  # 카톡 문안 최대 글자 수 (카톡 도구 한도)
+TITLE_MAX = 18  # 축약 제목 최대 글자 수 (카톡에서 줄바꿈 안 나게)
+# 알림·페이지에서 뺄 공시 유형 (건수가 많고 중요도가 낮음)
 EXCLUDE = ["임원ㆍ주요주주특정증권등소유상황보고서"]
+# 제목 축약 규칙: (찾을 패턴, 바꿀 말). 위에서부터 순서대로 적용한다.
+ABBR = [
+    (r"^주요사항보고서\((.+)\)$", r"\1"),
+    (r"^대규모기업집단현황공시\[분기별공시.*\]$", "대규모기업집단현황(분기)"),
+    (r"^대규모기업집단현황공시\[연1회공시.*\]$", "대규모기업집단현황(연간)"),
+    (r"^최대주주등의주식보유변동$", "최대주주 지분 변동"),
+    (r"ㆍ", "·"),
+]
 
 
 def load_seen():
@@ -38,58 +55,116 @@ def fetch(corp_code):
     return data["list"]
 
 
-def short(title):
-    """카톡 말풍선 한 줄(한글 약 20자)에 들어가도록 제목을 줄인다."""
+def abbr(title):
+    """긴 공시 제목을 규칙(ABBR)으로 줄이고, 그래도 길면 TITLE_MAX자에서 자른다."""
+    fix = title.startswith("[기재정정]")  # 정정 공시는 앞에 '(정정)'만 붙이고 나머지는 같은 규칙
+    title = title.removeprefix("[기재정정]")
+    for pat, rep in ABBR:
+        title = re.sub(pat, rep, title)
+    title = ("(정정) " if fix else "") + title.strip()
     return title if len(title) <= TITLE_MAX else title[:TITLE_MAX - 1] + "…"
 
 
-def make_messages(rows):
-    """신규 공시를 카톡 여러 통으로 나눈다 (한 통당 MAX_LEN자 이내, 빠지는 건 없음).
-    형식: '[기업명]' 줄 아래에 '· 짧은 제목' 줄과 링크 줄. 알릴 것이 없으면 빈 리스트."""
-    items = [r for r in rows if not any(x in r[2] for x in EXCLUDE)]
-    items.sort(key=lambda r: (r[1], r[0]), reverse=True)  # 기업별로 모으고, 그 안에서 최신순
-    msgs, lines, prev = [], [], None
-    for _, name, title, link in items:
-        add = ([f"[{name}]"] if name != prev else []) + [f"· {short(title)}", link]
-        if lines and len("\n".join(lines + add)) > MAX_LEN:  # 넘치면 새 통으로
-            msgs.append("\n".join(lines))
-            lines = []
-            add = [f"[{name}]", f"· {short(title)}", link]  # 새 통에는 기업명을 다시 쓴다
-        lines += add
-        prev = name
-    if lines:
-        msgs.append("\n".join(lines))
-    return msgs
+def make_summary(rows, today):
+    """신규 공시를 카톡 1통(MAX_LEN자 이내) 요약으로 만든다. 상세는 웹페이지 링크로.
+    신규가 없으면 None."""
+    new = [r for r in rows if r["new"]]
+    if not new:
+        return None
+    tail = f"▶ {PAGE_URL}"
+    lines = [f"[공시 알림 {today.month}/{today.day}]"]
+    for name in dict.fromkeys(r["name"] for r in new):  # 기업 순서 유지
+        mine = [r for r in new if r["name"] == name]
+        lines.append(f"{name} 신규 {len(mine)}건")
+        for i, r in enumerate(mine):
+            more = f"· 외 {len(mine) - i}건"
+            if len("\n".join(lines + [f"· {r['short']}", more, tail])) > MAX_LEN:
+                lines.append(more)  # 넘치면 나머지는 '외 N건' (전체는 웹페이지에 있음)
+                break
+            lines.append(f"· {r['short']}")
+    return "\n".join(lines + [tail])
+
+
+def make_page(rows, updated):
+    """최근 DAYS일 공시를 카드 목록 HTML로 만든다. 신규 공시엔 NEW 표시."""
+    cards = []
+    for r in rows:
+        badge = '<span class="new">NEW</span>' if r["new"] else ""
+        d = r["date"]
+        cards.append(f"""
+    <a class="card" href="{r['link']}">
+      <div class="meta">{d[:4]}.{d[4:6]}.{d[6:]} · {html.escape(r['name'])} {badge}</div>
+      <div class="title">{html.escape(r['short'])}</div>
+      <div class="full">{html.escape(r['title'])}</div>
+    </a>""")
+    body = "".join(cards) or '<p class="empty">최근 공시가 없습니다.</p>'
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>공시 알림</title>
+<style>
+  body {{ font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+         margin: 0; padding: 16px; background: #f4f5f7; color: #1d1d1f; }}
+  h1 {{ font-size: 20px; margin: 4px 0; }}
+  .sub {{ color: #6e6e73; font-size: 13px; margin-bottom: 16px; }}
+  .card {{ display: block; background: #fff; border-radius: 12px; padding: 14px 16px;
+           margin-bottom: 10px; text-decoration: none; color: inherit;
+           box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
+  .meta {{ font-size: 12px; color: #6e6e73; }}
+  .title {{ font-size: 17px; font-weight: 600; margin: 4px 0; }}
+  .full {{ font-size: 13px; color: #6e6e73; }}
+  .new {{ background: #ff3b30; color: #fff; border-radius: 4px; padding: 1px 5px;
+          font-size: 11px; font-weight: 700; margin-left: 4px; }}
+  .empty {{ color: #6e6e73; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ background: #000; color: #f5f5f7; }}
+    .card {{ background: #1c1c1e; box-shadow: none; }}
+  }}
+</style>
+</head>
+<body>
+  <h1>공시 알림</h1>
+  <div class="sub">최근 {DAYS}일 · 갱신 {updated} · 카드를 누르면 DART 원문</div>{body}
+</body>
+</html>
+"""
 
 
 if __name__ == "__main__":
+    test = "--no-save" in sys.argv
     with open("watchlist.json", encoding="utf-8") as f:
         watchlist = json.load(f)
 
-    seen = load_seen()
+    seen = {} if test else load_seen()
     rows = []
     for corp in watchlist:
         code = corp["corp_code"]
         fetched = fetch(code)
         old = set(seen.get(code, []))
         for d in fetched:
-            if d["rcept_no"] not in old:
-                rows.append((d["rcept_dt"], corp["name"], d["report_nm"].strip(), LINK.format(d["rcept_no"])))
+            title = d["report_nm"].strip()
+            if any(x in title for x in EXCLUDE):
+                continue
+            rows.append({"date": d["rcept_dt"], "name": corp["name"], "title": title,
+                         "short": abbr(title), "link": LINK.format(d["rcept_no"]),
+                         "new": d["rcept_no"] not in old})
         # 조회 기간 안의 접수번호만 남긴다 (기간 밖은 다시 조회되지 않으므로 기억할 필요 없음)
         seen[code] = sorted(d["rcept_no"] for d in fetched)
-    save_seen(seen)
-    rows.sort(reverse=True)  # 최신 접수일이 위로
+    if not test:
+        save_seen(seen)
+    rows.sort(key=lambda r: r["date"], reverse=True)  # 최신 접수일이 위로
 
-    print(f"최근 {DAYS}일 신규 공시 {len(rows)}건\n")
-    print("| 접수일 | 기업 | 공시 제목 | 링크 |")
-    print("|---|---|---|---|")
+    now = datetime.now(ZoneInfo("Asia/Seoul"))
+    os.makedirs("docs", exist_ok=True)
+    with open(PAGE_PATH, "w", encoding="utf-8") as f:
+        f.write(make_page(rows, now.strftime("%Y-%m-%d %H:%M")))
+
+    print(f"최근 {DAYS}일 공시 {len(rows)}건 (신규 {sum(r['new'] for r in rows)}건) → {PAGE_PATH}")
     for r in rows:
-        print("| " + " | ".join(r) + " |")
+        print(f"{'NEW ' if r['new'] else '    '}{r['date']} {r['name']} | {r['short']} | {r['title']}")
 
-    msgs = make_messages(rows)
-    print("\n[알림 문안]")
-    if not msgs:
-        print("(알릴 신규 공시 없음)")
-    for i, m in enumerate(msgs, 1):
-        print(f"--- {i}/{len(msgs)}통 ({len(m)}자)")
-        print(m)
+    msg = make_summary(rows, now.date())
+    print("\n[카톡 문안]")
+    print(f"{msg}\n({len(msg)}자)" if msg else "(알릴 신규 공시 없음)")
