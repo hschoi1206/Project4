@@ -3,15 +3,15 @@
 관심기업의 새 공시를 DART에서 확인해 웹페이지로 정리하고, **주요 공시가 있을 때만** 카카오톡 "나와의 채팅"으로 알려줍니다.
 
 - 웹페이지: https://hschoi1206.github.io/Project4/ (최근 7일 공시, `docs/index.html`)
-- 자동 실행: Claude 예약 작업이 **평일 08:40(한국시간)**에 아래 절차를 수행합니다.
+- 자동 실행은 두 단계로 나뉩니다.
 
-## 매일 실행 절차 (예약 작업이 따르는 순서)
-1. `main` 최신 상태에서 `python3 check_disclosures.py` 실행
-   - 새 공시를 찾고 `state/last_seen.json`에 기록, `docs/index.html` 생성
-   - 마지막에 `[카톡 문안]`을 출력 (주요 신규 공시가 없으면 "(알릴 신규 공시 없음)")
-2. `docs/index.html`, `state/last_seen.json` 두 파일만 커밋해 `main`에 바로 푸시
-3. GitHub Pages 배포(`pages build and deployment`)가 끝날 때까지 대기
-4. 카톡 문안이 있으면 PlayMCP 카톡 "나에게 보내기"로 그대로 1통 발송, 없으면 보내지 않음
+| 순서 | 담당 | 시각 (평일) | 하는 일 |
+|---|---|---|---|
+| ① | GitHub Actions (`.github/workflows/daily.yml`) | 07:47 | `check_disclosures.py` 실행 → `state/last_seen.json`, `docs/index.html`, `state/message.txt` 갱신 → main 푸시 |
+| ② | Claude 예약 작업 (매번 새 세션) | 08:40 | `state/message.txt`를 읽어 첫 줄이 오늘 날짜이고 문안이 있으면 PlayMCP 카톡 "나에게 보내기"로 1통 발송 |
+
+- DART API 키: GitHub 리포 Secrets의 `DART_API_KEY` (Actions용), Claude 환경변수 `DART_API_KEY` (직접 시험용)
+- 수동 실행: GitHub 리포 → Actions → "DART 공시 확인" → Run workflow
 
 ## 설정 바꾸기
 | 바꾸고 싶은 것 | 고칠 곳 |

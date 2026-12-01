@@ -17,6 +17,7 @@ LINK = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={}"
 PAGE_URL = "https://hschoi1206.github.io/Project4/"  # GitHub Pages 주소 (main 브랜치 /docs)
 PAGE_PATH = "docs/index.html"
 STATE_PATH = "state/last_seen.json"
+MSG_PATH = "state/message.txt"  # 카톡 문안 전달용 (첫 줄: 날짜, 다음 줄부터: 문안. 알릴 게 없으면 날짜만)
 MAX_LEN = 200  # 카톡 문안 최대 글자 수 (카톡 도구 한도)
 TITLE_MAX = 18  # 축약 제목 최대 글자 수 (카톡에서 줄바꿈 안 나게)
 # 알림·페이지에서 뺄 공시 유형 (건수가 많고 중요도가 낮음)
@@ -176,5 +177,8 @@ if __name__ == "__main__":
         print(f"{'NEW ' if r['new'] else '    '}{'주요 ' if r['major'] else '    '}{r['date']} {r['name']} | {r['short']} | {r['title']}")
 
     msg = make_summary(rows, now.date())
+    if not test:  # 예약 작업(Claude)이 이 파일을 읽어 오늘 날짜 문안이면 카톡으로 보낸다
+        with open(MSG_PATH, "w", encoding="utf-8") as f:
+            f.write(now.strftime("%Y-%m-%d") + "\n" + (msg + "\n" if msg else ""))
     print("\n[카톡 문안]")
     print(f"{msg}\n({len(msg)}자)" if msg else "(알릴 신규 공시 없음)")
