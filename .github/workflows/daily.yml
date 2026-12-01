@@ -4,11 +4,18 @@ name: DART 공시 확인
 
 on:
   schedule:
-    - cron: "47 22 * * 0-4"  # UTC 기준 = 한국시간 월~금 07:47 (Actions는 수십 분 늦을 수 있어 여유를 둠)
+    # GitHub 예약 실행은 늦거나 빠질 수 있어 하루 3번 시도한다 (UTC 기준, 한국시간 월~금 07:07 / 07:37 / 08:07).
+    # 같은 날 두 번째부터는 새 공시가 없으면 앞선 카톡 문안을 그대로 둔다.
+    - cron: "7 22 * * 0-4"
+    - cron: "37 22 * * 0-4"
+    - cron: "7 23 * * 0-4"
   workflow_dispatch:          # 수동 실행 버튼
 
 permissions:
   contents: write             # main에 결과를 푸시하기 위한 권한
+
+concurrency:
+  group: dart-check           # 실행이 몰려도 한 번에 하나씩 (푸시 충돌 방지)
 
 jobs:
   check:
@@ -17,6 +24,8 @@ jobs:
       TZ: Asia/Seoul          # 날짜 계산을 한국시간으로
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main           # 앞선 실행이 푸시한 최신 main에서 시작
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

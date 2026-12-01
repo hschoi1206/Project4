@@ -178,7 +178,11 @@ if __name__ == "__main__":
 
     msg = make_summary(rows, now.date())
     if not test:  # 예약 작업(Claude)이 이 파일을 읽어 오늘 날짜 문안이면 카톡으로 보낸다
-        with open(MSG_PATH, "w", encoding="utf-8") as f:
-            f.write(now.strftime("%Y-%m-%d") + "\n" + (msg + "\n" if msg else ""))
+        today = now.strftime("%Y-%m-%d")
+        prev = open(MSG_PATH, encoding="utf-8").read() if os.path.exists(MSG_PATH) else ""
+        # 하루 여러 번 실행되므로, 오늘 앞선 실행이 만든 문안을 빈 문안으로 덮어쓰지 않는다
+        if msg or not prev.startswith(today):
+            with open(MSG_PATH, "w", encoding="utf-8") as f:
+                f.write(today + "\n" + (msg + "\n" if msg else ""))
     print("\n[카톡 문안]")
     print(f"{msg}\n({len(msg)}자)" if msg else "(알릴 신규 공시 없음)")
